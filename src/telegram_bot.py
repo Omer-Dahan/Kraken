@@ -233,9 +233,13 @@ async def main():
         user_info = await candidate.get_me()
         user_client = candidate
         logging.info(f"Userbot Engine connected successfully as: {user_info.first_name} (@{user_info.username}) [ID: {user_info.id}]")
+        state.clear_userbot_alert()
     except Exception as e:
         logging.error(f"Userbot Engine failed to start - continuing with Bot-only downloads: {e}")
-        for uid in ALLOWED_USER_IDS:
+        alert_recipients = ALLOWED_USER_IDS if state.claim_userbot_alert() else []
+        if not alert_recipients:
+            logging.info("Userbot failure already reported to the user - not alerting again.")
+        for uid in alert_recipients:
             try:
                 await bot_client.send_message(
                     uid,
@@ -244,7 +248,8 @@ async def main():
                     "עד שהבעיה תתוקן.\n"
                     f"פרטי השגיאה: `{e}`\n"
                     "כדי לתקן: הרץ `generate_session.py` בטרמינל אינטראקטיבי בשרת כדי ליצור "
-                    "session מאושר מחדש, ואז הפעל מחדש את השירות."
+                    "session מאושר מחדש, ואז הפעל מחדש את השירות.\n"
+                    "_ההודעה הזו לא תישלח שוב עד שה-Userbot יתחבר בהצלחה._"
                 )
             except Exception as notify_err:
                 logging.warning(f"Could not notify user {uid} about Userbot failure: {notify_err}")

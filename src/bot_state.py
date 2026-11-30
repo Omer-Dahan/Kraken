@@ -18,6 +18,10 @@ from bot_config import BASE_DIR, DOWNLOAD_CONNECTIONS
 # can tell the user which files have to be sent again.
 QUEUE_COUNT_PATH = BASE_DIR / ".queue_count"
 
+# Present while the user has already been told the Userbot is down. Without it every
+# restart of a bot-only setup sent the same alert again.
+USERBOT_ALERT_PATH = BASE_DIR / ".userbot_alert_sent"
+
 # State management
 user_modes = {}  # chat_id -> "movies" or "tv"
 notified_completed = set()
@@ -117,6 +121,27 @@ def pop_persisted_queue_count():
     except OSError as e:
         logging.warning(f"Could not remove the persisted queue size: {e}")
     return int(raw) if raw.isdigit() else 0
+
+
+def claim_userbot_alert():
+    """True the first time the Userbot fails since it last worked - the one start that
+    should tell the user. Later failing starts get False until clear_userbot_alert."""
+    if USERBOT_ALERT_PATH.exists():
+        return False
+    try:
+        USERBOT_ALERT_PATH.touch()
+    except OSError as e:
+        # Alerting on every start beats never alerting.
+        logging.warning(f"Could not record the Userbot alert: {e}")
+    return True
+
+
+def clear_userbot_alert():
+    """The Userbot is up again, so its next failure is news worth sending."""
+    try:
+        USERBOT_ALERT_PATH.unlink(missing_ok=True)
+    except OSError as e:
+        logging.warning(f"Could not clear the Userbot alert marker: {e}")
 
 
 def clean_stale_state():

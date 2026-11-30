@@ -19,6 +19,8 @@ venv/
 *.log
 logs/
 tmp/
+.queue_count
+.userbot_alert_sent
 
 # Editor and OS metadata
 .vscode/

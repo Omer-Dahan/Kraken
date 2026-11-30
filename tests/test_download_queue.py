@@ -43,6 +43,23 @@ class PersistedQueueCount(unittest.TestCase):
         self.assertEqual(state.pop_persisted_queue_count(), 0)
 
 
+class UserbotAlert(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(state, "USERBOT_ALERT_PATH", Path(tempfile.mkdtemp()) / ".alert")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_lasting_failure_is_reported_once(self):
+        """Every restart of a bot-only setup used to send the same alert again."""
+        self.assertTrue(state.claim_userbot_alert())
+        self.assertFalse(state.claim_userbot_alert())
+
+    def test_a_new_failure_after_recovery_is_reported(self):
+        state.claim_userbot_alert()
+        state.clear_userbot_alert()
+        self.assertTrue(state.claim_userbot_alert())
+
+
 class SamePathDownloads(unittest.TestCase):
     def test_a_path_already_being_written_is_not_written_twice(self):
         target_dir = tempfile.mkdtemp()
