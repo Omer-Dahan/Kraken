@@ -505,8 +505,19 @@ def start_download_workers(bot_client, user_client):
     so whichever account has a free slot next picks up the next file - a Userbot download and
     a Bot download can genuinely run at the same time instead of the Bot only ever being a
     fallback for a failed Userbot attempt.
+
+    Called after link_bot_and_userbot, so userbot_peer is None exactly when the Userbot
+    cannot take a file (never logged in, or the handover link failed). A Userbot pool in
+    that state still dequeues files, fails the handover and falls back to the Bot - which
+    put DOWNLOAD_QUEUE_CONCURRENCY + BOT_QUEUE_CONCURRENCY downloads on the Bot account
+    at once, all splitting the same per-account rate limit.
     """
-    for _ in range(DOWNLOAD_QUEUE_CONCURRENCY):
+    if state.userbot_peer is None:
+        logging.info("Userbot unavailable - starting the Bot download pool only.")
+        user_pool_size = 0
+    else:
+        user_pool_size = DOWNLOAD_QUEUE_CONCURRENCY
+    for _ in range(user_pool_size):
         state.create_background_task(_download_worker("user", bot_client, user_client))
     for _ in range(BOT_QUEUE_CONCURRENCY):
         state.create_background_task(_download_worker("bot", bot_client, user_client))

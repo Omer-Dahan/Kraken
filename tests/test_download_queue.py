@@ -69,5 +69,25 @@ class SamePathDownloads(unittest.TestCase):
         self.assertNotIn(os.path.join(target_dir, "video.mp4"), download_engine._paths_in_flight)
 
 
+class WorkerPools(unittest.TestCase):
+    def pools_started(self, userbot_peer):
+        with mock.patch.object(state, "userbot_peer", userbot_peer), \
+                mock.patch.object(state, "create_background_task"), \
+                mock.patch.object(download_engine, "_download_worker") as worker:
+            download_engine.start_download_workers(mock.MagicMock(), None)
+        return [call.args[0] for call in worker.call_args_list]
+
+    def test_without_the_userbot_only_the_bot_pool_runs(self):
+        """Userbot workers used to fail the handover and fall back to the Bot, so a
+        bot-only setup ran three downloads on the Bot account at once."""
+        pools = self.pools_started(userbot_peer=None)
+        self.assertEqual(pools, ["bot"] * download_engine.BOT_QUEUE_CONCURRENCY)
+
+    def test_with_the_userbot_both_pools_run(self):
+        pools = self.pools_started(userbot_peer=mock.sentinel.peer)
+        self.assertEqual(pools.count("user"), download_engine.DOWNLOAD_QUEUE_CONCURRENCY)
+        self.assertEqual(pools.count("bot"), download_engine.BOT_QUEUE_CONCURRENCY)
+
+
 if __name__ == "__main__":
     unittest.main()
