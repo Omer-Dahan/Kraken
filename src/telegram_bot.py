@@ -218,13 +218,11 @@ async def main():
     bot_info = await bot_client.get_me()
     logging.info(f"Bot connected successfully as: {bot_info.first_name} (@{bot_info.username})")
 
-    # 2. Initialize Userbot Client (handles 4GB MTProto file downloads under the hood).
-    # This must never take the whole service down: if the session isn't authorized (or
-    # any other startup error occurs), the download queue's existing per-file fallback
-    # (see download_engine._download_via/start_video_download) already runs everything
-    # through the Bot client alone when userbot_peer stays None - so the Bot keeps
-    # working in that case, just without the Userbot's higher throughput/no-20MB-limit
-    # downloads.
+    # 2. Initialize Userbot Client - a second account, so a second download pool with its
+    # own rate limit. The Bot downloads over MTProto too, so the Bot API's 20MB cap does
+    # not apply to either account. This must never take the whole service down: if the
+    # session isn't authorized (or any other startup error occurs), userbot_peer stays
+    # None and start_download_workers runs the Bot pool alone.
     user_session = await resolve_session()
     user_client = None
     user_info = None
@@ -241,8 +239,8 @@ async def main():
             try:
                 await bot_client.send_message(
                     uid,
-                    "⚠️ *מנוע ה-Userbot נכשל בהתחברות* - הבוט ימשיך לעבוד, אבל הורדות "
-                    "יתבצעו רק דרך חשבון הבוט הרגיל (איטי יותר, ומוגבל ל-20MB לקובץ), "
+                    "⚠️ *מנוע ה-Userbot נכשל בהתחברות* - הבוט ימשיך לעבוד, אבל כל ההורדות "
+                    "יעברו דרך חשבון הבוט בלבד, כך שפחות קבצים יורדים במקביל, "
                     "עד שהבעיה תתוקן.\n"
                     f"פרטי השגיאה: `{e}`\n"
                     "כדי לתקן: הרץ `generate_session.py` בטרמינל אינטראקטיבי בשרת כדי ליצור "
