@@ -123,7 +123,10 @@ async def resolve_session():
         f"{candidates}. Run generate_session.py interactively (in an actual "
         "terminal, not under systemd) to create one."
     )
-    return SESSION_PATH.rsplit(".session", 1)[0]
+    # Not a fallback path: handing an unauthorized session to client.start() is exactly the
+    # interactive prompt described above - it printed "Please enter your phone" into the
+    # journal and failed with EOFError on every start.
+    return None
 
 
 def is_library_media(file_name, mime_type, has_document, is_sticker):
@@ -227,6 +230,8 @@ async def main():
     user_client = None
     user_info = None
     try:
+        if user_session is None:
+            raise RuntimeError("no authorized Userbot session on the server")
         candidate = TelegramClient(user_session, API_ID, API_HASH, entity_cache_limit=500)
         logging.info("Starting Telethon Userbot Engine...")
         await candidate.start()
