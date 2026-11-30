@@ -14,7 +14,7 @@ from telethon.tl.types import InputPeerUser
 
 from telethon.tl.types import KeyboardButtonUrl
 
-from fast_download import fast_download_to_path
+from fast_download import connections_used, fast_download_to_path
 from media_organizer import fix_permissions, parse_media_name
 import bot_state as state
 import jellyfin_client as jf
@@ -41,6 +41,7 @@ class ProgressTracker:
         self.throttled_seconds = 0
         self.hit_premium_limit = False
         self.flood_wait_until = 0.0
+        self.connections = state.active_connections
 
     def mark_throttled(self, seconds, is_premium_limit):
         """Called from the download senders whenever Telegram rate-limits a chunk."""
@@ -48,15 +49,24 @@ class ProgressTracker:
         if is_premium_limit:
             self.hit_premium_limit = True
 
+    def throttled_share(self):
+        """
+        The fraction of the download's time its connections spent waiting on Telegram.
+
+        throttled_seconds adds up every connection's waits, so eight connections told to
+        wait one second together count eight - shown raw, a download that stalled for 90s
+        read as "700 seconds".
+        """
+        connection_time = self.connections * max(time.time() - self.start_time, 0.001)
+        return min(self.throttled_seconds / connection_time, 1.0)
+
     def throttle_notice(self):
         if not self.throttled_seconds:
             return ""
+        waiting = f"כ-{self.throttled_share():.0%} מזמן ההורדה עבר בהמתנה"
         if self.hit_premium_limit:
-            return (
-                f"\n⚠️ *טלגרם מאיט את ההורדה* - החשבון אינו Premium "
-                f"(המתנה מצטברת: {int(self.throttled_seconds)} שניות)"
-            )
-        return f"\n⚠️ *הגבלת קצב זמנית מטלגרם* (המתנה מצטברת: {int(self.throttled_seconds)} שניות)"
+            return f"\n⚠️ *טלגרם מאיט את ההורדה* - החשבון אינו Premium ({waiting})"
+        return f"\n⚠️ *הגבלת קצב מטלגרם* ({waiting})"
 
     async def callback(self, current, total):
         # Quiet downloads (large batches) have no message to edit at all.
@@ -88,7 +98,7 @@ class ProgressTracker:
         bar = "█" * filled + "░" * (progress_bar_len - filled)
 
         text = (
-            f"⏳ *מוריד קובץ מטלגרם לשרת ({state.active_connections} חיבורים מקביליים)*\n\n"
+            f"⏳ *מוריד קובץ מטלגרם לשרת ({self.connections} חיבורים מקביליים)*\n\n"
             f"📁 *שם:* `{self.file_name}`\n"
             f"📊 *התקדמות:* `[{bar}]` {percentage}%\n"
             f"💾 *נפח:* {mb_downloaded} MB / {mb_total} MB\n"
@@ -102,7 +112,6 @@ class ProgressTracker:
             logging.warning(f"Telegram FloodWait on edit_message! Pausing edits for {wait}s: {e}")
             ProgressTracker.global_flood_wait_until = max(ProgressTracker.global_flood_wait_until, now + wait + 5)
             self.flood_wait_until = max(self.flood_wait_until, now + wait + 5)
-            self.mark_throttled(wait, isinstance(e, errors.FloodPremiumWaitError))
         except Exception as e:
             logging.warning(f"Failed to edit progress message: {e}")
 
@@ -197,6 +206,7 @@ async def download_message_media(client, message, target_file_path, tracker):
             f"Downloading {document.size} bytes over {state.active_connections} parallel connections "
             f"(premium: {state.userbot_is_premium})."
         )
+        tracker.connections = connections_used(document.size, state.active_connections)
         await fast_download_to_path(
             client,
             document,
@@ -380,8 +390,9 @@ async def _download_to_path(bot_client, user_client, message, chat_id, target_di
     avg_speed = (os.path.getsize(target_file_path) / (1024 * 1024)) / elapsed
     # The per-wait lines in fast_download are debug-level; this is the one that reaches the journal.
     logging.info(
-        f"Downloaded {file_name} at {avg_speed:.2f} MB/s; Telegram rate limits added up to "
-        f"{int(tracker.throttled_seconds)}s across connections (premium limit: {tracker.hit_premium_limit})."
+        f"Downloaded {file_name} at {avg_speed:.2f} MB/s over {tracker.connections} connections; "
+        f"{tracker.throttled_share():.0%} of connection time spent in Telegram rate limits "
+        f"(premium limit: {tracker.hit_premium_limit})."
     )
 
     if not notify:
@@ -389,7 +400,7 @@ async def _download_to_path(bot_client, user_client, message, chat_id, target_di
 
     done_text = (
         f"✅ הקובץ *{file_name}* ירד בהצלחה מטלגרם ונשמר ב-`{target_file_path}`!\n"
-        f"🚀 *מהירות ממוצעת:* {avg_speed:.2f} MB/s ({state.active_connections} חיבורים במקביל)"
+        f"🚀 *מהירות ממוצעת:* {avg_speed:.2f} MB/s ({tracker.connections} חיבורים במקביל)"
         f"{tracker.throttle_notice()}"
     )
     await bot_client.edit_message(chat_id, status_msg.id, done_text)

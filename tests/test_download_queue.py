@@ -69,6 +69,25 @@ class SamePathDownloads(unittest.TestCase):
         self.assertNotIn(os.path.join(target_dir, "video.mp4"), download_engine._paths_in_flight)
 
 
+class ThrottleReport(unittest.TestCase):
+    def tracker_after(self, elapsed, connections, waits):
+        tracker = download_engine.ProgressTracker(mock.MagicMock(), 1, None, "video.mp4")
+        tracker.connections = connections
+        tracker.start_time -= elapsed
+        for seconds in waits:
+            tracker.mark_throttled(seconds, False)
+        return tracker
+
+    def test_waits_count_once_however_many_connections_share_them(self):
+        """Eight connections pausing a second together used to read as eight seconds."""
+        tracker = self.tracker_after(elapsed=100, connections=8, waits=[1] * 8 * 25)
+        self.assertAlmostEqual(tracker.throttled_share(), 0.25, places=2)
+        self.assertIn("25%", tracker.throttle_notice())
+
+    def test_no_waits_no_notice(self):
+        self.assertEqual(self.tracker_after(elapsed=100, connections=4, waits=[]).throttle_notice(), "")
+
+
 class WorkerPools(unittest.TestCase):
     def pools_started(self, userbot_peer):
         with mock.patch.object(state, "userbot_peer", userbot_peer), \

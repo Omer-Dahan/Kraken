@@ -39,6 +39,15 @@ MAX_CONNECTIONS = 20
 MAX_FLOOD_RETRIES = 6
 MAX_FLOOD_SLEEP = 300  # Refuse to sit on a download for more than 5 minutes per chunk.
 
+# The FLOOD_WAITs on GetFile grew with the number of requests in flight (about 16% of
+# connection time waiting with one file on 4 connections, ten times the total with three
+# files at once), so each request
+# asks for as much as upload.getFile allows: 1MB. That also satisfies its other rules -
+# limit divides 1MB, and every offset (a multiple of the part size) keeps a chunk inside
+# one 1MB block. Telethon's get_appropriated_part_size is an upload heuristic capped at
+# 512KB, and handed a 728MB file 256KB parts - four times the requests.
+DOWNLOAD_PART_SIZE = 1024 * 1024
+
 TypeLocation = Union[
     Document,
     InputDocumentFileLocation,
@@ -46,6 +55,12 @@ TypeLocation = Union[
     InputFileLocation,
     InputPhotoFileLocation,
 ]
+
+
+def connections_used(file_size: int, requested: int, part_size: int = DOWNLOAD_PART_SIZE) -> int:
+    """How many connections a download really opens: never more than it has parts, since
+    a sender with no parts of its own would still open a socket and authorize it."""
+    return max(1, min(requested, math.ceil(file_size / part_size)))
 
 
 async def _maybe_await(value):
@@ -239,9 +254,11 @@ class ParallelTransferrer:
         connection_count: Optional[int] = None,
         on_throttle: Optional[callable] = None,
     ) -> AsyncGenerator[bytes, None]:
-        connection_count = connection_count or self._get_connection_count(file_size)
-        part_size = int((part_size_kb or utils.get_appropriated_part_size(file_size)) * 1024)
+        part_size = int(part_size_kb * 1024) if part_size_kb else DOWNLOAD_PART_SIZE
         part_count = math.ceil(file_size / part_size)
+        connection_count = connections_used(
+            file_size, connection_count or self._get_connection_count(file_size), part_size
+        )
         log.info(
             f"Starting parallel download: {connection_count} connections, "
             f"{part_count} parts of {part_size} bytes"

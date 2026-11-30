@@ -60,6 +60,31 @@ class FloodWaits(unittest.TestCase):
             fetch_one_chunk(sender_answering(too_long))
 
 
+class PartsAndConnections(unittest.TestCase):
+    def test_a_download_asks_for_whole_megabytes(self):
+        """get_appropriated_part_size gave a 728MB file 256KB parts - 2778 requests."""
+        transferrer = fast_download.ParallelTransferrer(mock.MagicMock(), dc_id=2)
+        # Stop right after the split is decided - no sockets in a unit test.
+        init = mock.AsyncMock(side_effect=RuntimeError("stop"))
+
+        async def start(size):
+            with mock.patch.object(transferrer, "_init_download", init), \
+                    mock.patch.object(transferrer, "_cleanup", mock.AsyncMock()):
+                async for _ in transferrer.download(mock.MagicMock(), size, connection_count=8):
+                    pass
+
+        with self.assertRaisesRegex(RuntimeError, "stop"):
+            asyncio.run(start(728038008))
+        connections, _, part_count, part_size = init.await_args.args[:4]
+        self.assertEqual((connections, part_count, part_size), (8, 695, 1024 * 1024))
+
+    def test_a_small_file_opens_one_connection_per_part(self):
+        self.assertEqual(fast_download.connections_used(3 * 1024 * 1024, requested=8), 3)
+
+    def test_an_empty_file_still_gets_a_connection(self):
+        self.assertEqual(fast_download.connections_used(0, requested=8), 1)
+
+
 class ServerErrors(unittest.TestCase):
     def test_a_transient_server_error_is_retried(self):
         """Sending past client._call lost its retry of Telegram's 5xx answers."""
