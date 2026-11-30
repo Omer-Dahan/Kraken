@@ -376,23 +376,21 @@ async def _download_to_path(bot_client, user_client, message, chat_id, target_di
 
     fix_permissions(target_dir)
 
-    if not notify:
-        return True
-
     elapsed = max(time.time() - tracker.start_time, 0.001)
     avg_speed = (os.path.getsize(target_file_path) / (1024 * 1024)) / elapsed
+    # The per-wait lines in fast_download are debug-level; this is the one that reaches the journal.
+    logging.info(
+        f"Downloaded {file_name} at {avg_speed:.2f} MB/s; Telegram rate limits added up to "
+        f"{int(tracker.throttled_seconds)}s across connections (premium limit: {tracker.hit_premium_limit})."
+    )
 
-    premium_hint = ""
-    if tracker.hit_premium_limit:
-        premium_hint = (
-            f"\n⚠️ טלגרם האט את ההורדה ב-{int(tracker.throttled_seconds)} שניות "
-            f"כי החשבון אינו Premium."
-        )
+    if not notify:
+        return True
 
     done_text = (
         f"✅ הקובץ *{file_name}* ירד בהצלחה מטלגרם ונשמר ב-`{target_file_path}`!\n"
         f"🚀 *מהירות ממוצעת:* {avg_speed:.2f} MB/s ({state.active_connections} חיבורים במקביל)"
-        f"{premium_hint}"
+        f"{tracker.throttle_notice()}"
     )
     await bot_client.edit_message(chat_id, status_msg.id, done_text)
 

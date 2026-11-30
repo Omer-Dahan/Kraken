@@ -14,7 +14,7 @@ from typing import AsyncGenerator, Awaitable, BinaryIO, List, Optional, Union
 
 from telethon import TelegramClient, utils
 from telethon.crypto import AuthKey
-from telethon.errors import FloodPremiumWaitError, FloodWaitError
+from telethon.errors import FloodPremiumWaitError, FloodWaitError, ServerError, TimedOutError
 from telethon.network import MTProtoSender
 from telethon.tl.alltlobjects import LAYER
 from telethon.tl.functions import InvokeWithLayerRequest
@@ -60,7 +60,6 @@ class DownloadSender:
 
     def __init__(
         self,
-        client: TelegramClient,
         sender: MTProtoSender,
         file: TypeLocation,
         offset: int,
@@ -69,7 +68,6 @@ class DownloadSender:
         count: int,
         on_throttle: Optional[callable] = None,
     ) -> None:
-        self.client = client
         self.sender = sender
         self.request = GetFileRequest(file, offset=offset, limit=limit)
         self.stride = stride
@@ -80,12 +78,19 @@ class DownloadSender:
         """
         Issues the GetFile request, absorbing Telegram's rate limits.
 
-        flood_sleep_threshold=0 stops Telethon from silently sleeping through short waits,
-        so every throttle event surfaces here and can be reported to the caller.
+        Sent straight through the sender rather than client._call: _call sleeps through any
+        flood wait under the client's flood_sleep_threshold (60s by default) - its own
+        flood_sleep_threshold argument only gates the pre-send check - so throttling never
+        reached this loop, on_throttle never fired, and Telethon logged every short wait.
+        Bypassing _call also drops its retry of Telegram's transient 5xx errors, so those
+        are retried here.
         """
         for attempt in range(MAX_FLOOD_RETRIES):
             try:
-                return await self.client._call(self.sender, self.request, flood_sleep_threshold=0)
+                return await self.sender.send(self.request)
+            except (ServerError, TimedOutError) as e:
+                log.warning(f"Telegram server error at offset {self.request.offset}, retrying: {e}")
+                await asyncio.sleep(2)
             except (FloodPremiumWaitError, FloodWaitError) as e:
                 # FloodPremiumWaitError does NOT subclass FloodWaitError - it inherits from
                 # FloodError - so both have to be named explicitly.
@@ -98,14 +103,19 @@ class DownloadSender:
                     if is_premium_limit
                     else "FLOOD_WAIT"
                 )
-                log.warning(
+                # Debug, not warning: a throttled account gets one of these every few
+                # seconds on every connection. The caller reports the total once.
+                log.debug(
                     f"{reason}: sleeping {wait}s at offset {self.request.offset} "
                     f"(attempt {attempt + 1}/{MAX_FLOOD_RETRIES})"
                 )
                 if self.on_throttle:
                     self.on_throttle(wait, is_premium_limit)
-                await asyncio.sleep(wait + 1)
-        raise Exception(f"Gave up after {MAX_FLOOD_RETRIES} rate-limit retries.")
+                # Exactly what Telegram asked for - an extra second on top doubles every 1s
+                # wait, and a throttled account gets them continuously. FLOOD_WAIT_0
+                # has been seen, and retrying that instantly just earns another one.
+                await asyncio.sleep(max(wait, 1))
+        raise Exception(f"Gave up after {MAX_FLOOD_RETRIES} retries.")
 
     async def next(self) -> Optional[bytes]:
         if not self.remaining:
@@ -179,7 +189,6 @@ class ParallelTransferrer:
         on_throttle: Optional[callable] = None,
     ) -> DownloadSender:
         return DownloadSender(
-            self.client,
             await self._create_sender(),
             file,
             index * part_size,
